@@ -489,10 +489,16 @@ const mountShare = require('./nexus-share-routes');
 mountShare(app, { admin });
 
 const PORT = process.env.PORT || 3000;
+const notify = require('./nexus-notify').makeNotifier(admin);
 const mountAds = require('./nexus-ads-routes');
-mountAds(app, { admin, adminUids: [ADMIN_UID], requireAuth, requireAdmin });
+mountAds(app, { admin, adminUids: [ADMIN_UID], requireAuth, requireAdmin, notify });
+const mountTrust = require('./nexus-trust-routes');
+mountTrust(app, { admin, requireAuth, requireAdmin, notify });
+const mountReports = require('./nexus-reports-routes');
+mountReports(app, { admin, requireAuth, requireAdmin, notify });
+const mountNotify = require('./nexus-notify-routes');
+mountNotify(app, { admin, requireAuth, requireAdmin });
 app.listen(PORT, () => console.log(`Server yana gudana a port ${PORT}`));
-
 
 // ════════════════════════════════════════════════════════════
 //  NEXUS AI TRIAGE —
