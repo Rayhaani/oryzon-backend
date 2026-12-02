@@ -38,7 +38,9 @@ const DEFAULT_PRICING = {          // admin can change these from the admin page
         more_from:       { label: 'More from…',      model: 'cpc', rateCents: 2,   enabled: true }
     }
 };
-const DEFAULT_FX = { USD: 1, NGN: 1600, GHS: 15, KES: 130, ZAR: 18 };   // units of each currency per 1 USD — admin keeps these current (adConfig/fx)
+const DEFAULT_FX = { AED: 3.67, ARS: 1050, AUD: 1.52, BDT: 122, BGN: 1.8, BRL: 5.4, CAD: 1.38, CHF: 0.88, CLP: 950, CNY: 7.2, COP: 4200, CZK: 23, DKK: 6.9, DZD: 134, EGP: 49, ETB: 125, EUR: 0.92, GBP: 0.79, GHS: 15, HKD: 7.8, HUF: 360, IDR: 16000, ILS: 3.7, INR: 84, JPY: 150, KES: 130, KRW: 1380, MAD: 10, MXN: 18.5, MYR: 4.4, NGN: 1600, NOK: 10.8, NZD: 1.67, PEN: 3.75, PHP: 58, PKR: 280, PLN: 4, QAR: 3.64, RON: 4.6, RWF: 1350, SAR: 3.75, SEK: 10.5, SGD: 1.34, THB: 35, TRY: 34, TWD: 32, TZS: 2700, UAH: 41, UGX: 3700, USD: 1, VND: 25000, XAF: 600, XOF: 600, ZAR: 18 };   // units per 1 USD — approximate starting rates; update from admin (POST /ads/admin/fx)
+const PAYSTACK_CUR = ['NGN', 'GHS', 'ZAR', 'KES', 'USD'];
+const ZERO_DEC = ['CLP', 'JPY', 'KRW', 'VND', 'UGX', 'RWF', 'XAF', 'XOF'];
 const money = c => '$' + (Math.round(c) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const BOT_RE = /bot|crawl|spider|slurp|headless|lighthouse|python-requests|curl\/|wget|httpclient|postman/i;
 const CTAS = ['Send enquiry', 'Visit store', 'View product', 'Shop now'];
@@ -74,10 +76,11 @@ module.exports = function mountAds(app, opts) {
         try { const d = await col('adConfig').doc('fx').get(); if (d.exists) f = Object.assign({}, DEFAULT_FX, d.data().rates || {}); } catch (e) { /* defaults */ }
         fxCache = f; fxAt = now(); return f;
     }
-    // what the gateway charges: USD cents → minor units of the chosen currency (all supported currencies have 2 decimals)
+    // what the gateway charges: USD cents → minor units (x100) of the chosen currency; zero-decimal currencies are rounded to whole units
     async function chargeFor(cents, cur) {
         const fx = await getFx(), c = String(cur || 'USD').toUpperCase(); if (!(fx[c] > 0)) return null;
-        return { currency: c, minor: Math.max(1, Math.round(cents * fx[c])) };
+        const major = cents / 100 * fx[c];
+        return { currency: c, minor: Math.max(100, ZERO_DEC.includes(c) ? Math.round(major) * 100 : Math.round(major * 100)) };
     }
     async function getPricing() {
         if (pricingCache && now() - pricingAt < 60e3) return pricingCache;
@@ -331,7 +334,7 @@ module.exports = function mountAds(app, opts) {
     /* =============================================================== PAYMENTS =============================================================== */
     async function markPaid(ref, info) {                      // idempotent
         const r = await markPaidTx(ref, info);
-        if (!r.already) (async () => { const pd = (await col('adPayments').doc(ref).get()).data() || {}; const to = r.campaignId ? ((await col('adCampaigns').doc(r.campaignId).get()).data() || {}).vendorId : await usernameOf(pd.uid); notify(to, { type: 'payment', title: 'Payment confirmed', body: (pd.type === 'topup' ? 'Ad credit added: ' : 'Your ad is now in review. Paid: ') + '₦' + Math.round((pd.amountCents || 0) / 100).toLocaleString(), link: 'ads' }); })().catch(() => {});
+        if (!r.already) (async () => { const pd = (await col('adPayments').doc(ref).get()).data() || {}; const to = r.campaignId ? ((await col('adCampaigns').doc(r.campaignId).get()).data() || {}).vendorId : await usernameOf(pd.uid); notify(to, { type: 'payment', title: 'Payment confirmed', body: (pd.type === 'topup' ? 'Ad credit added: ' : 'Your ad is now in review. Paid: ') + money(pd.amountCents || 0), link: 'ads' }); })().catch(() => {});
         return r;
     }
     async function markPaidTx(ref, info) {
@@ -386,6 +389,7 @@ module.exports = function mountAds(app, opts) {
         }
         if (provider !== 'paystack' && provider !== 'flutterwave') return res.status(400).json({ error: 'Choose Paystack or Flutterwave' });
         const ch = await chargeFor(amountCents, b.currency); if (!ch) return res.status(400).json({ error: 'Currency not supported' });
+        if (provider === 'paystack' && !PAYSTACK_CUR.includes(ch.currency)) return res.status(400).json({ error: 'Paystack supports NGN, GHS, ZAR, KES and USD. Choose Flutterwave for ' + ch.currency });
         await col('adPayments').doc(ref).set({ campaignId: cd.id, uid: req.uid, provider, amountCents, chargeCurrency: ch.currency, chargeMinor: ch.minor, status: 'initiated', createdAt: now() });
         const g = await initGateway(req.uid, c.vendorId, provider, ref, ch, { campaignId: cd.id });
         res.status(g.code || 200).json(g.body);
@@ -414,6 +418,7 @@ module.exports = function mountAds(app, opts) {
         if (cents < pr.minBudgetCents || cents > pr.maxBudgetCents) return res.status(400).json({ error: `Amount must be ${money(pr.minBudgetCents)}–${money(pr.maxBudgetCents)}` });
         const ref = 'TOP_' + req.uid.slice(0, 8) + '_' + now().toString(36);
         const ch = await chargeFor(cents, b.currency); if (!ch) return res.status(400).json({ error: 'Currency not supported' });
+                if (provider === 'paystack' && !PAYSTACK_CUR.includes(ch.currency)) return res.status(400).json({ error: 'Paystack supports NGN, GHS, ZAR, KES and USD. Choose Flutterwave for ' + ch.currency });
         await col('adPayments').doc(ref).set({ type: 'topup', campaignId: '', uid: req.uid, provider, amountCents: cents, chargeCurrency: ch.currency, chargeMinor: ch.minor, status: 'initiated', createdAt: now() });
         const g = await initGateway(req.uid, await usernameOf(req.uid), provider, ref, ch, { type: 'topup' });
         res.status(g.code || 200).json(g.body);
