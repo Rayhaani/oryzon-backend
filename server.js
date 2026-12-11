@@ -614,6 +614,10 @@ const mountNotify = require('./nexus-notify-routes');
 mountNotify(app, { admin, requireAuth, requireAdmin });
 const mountGroupSchedule = require('./nexus-group-schedule-routes');
 mountGroupSchedule(app, { admin, requireCronSecret });
+mountGroupSchedule(app, { admin, requireCronSecret });      // layi 616 (na yanzu)
+const mountFamily = require('./nexus-family-routes');       // sabo
+mountFamily(app, { admin, requireAuth });                   // sabo
+app.listen(PORT, () => console.log(`Server yana gudana a port ${PORT}`));   // layi 617 (na yanzu)
 app.listen(PORT, () => console.log(`Server yana gudana a port ${PORT}`));
 
 // ════════════════════════════════════════════════════════════
