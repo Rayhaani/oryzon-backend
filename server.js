@@ -614,6 +614,8 @@ const mountNotify = require('./nexus-notify-routes');
 mountNotify(app, { admin, requireAuth, requireAdmin });
 const mountGroupSchedule = require('./nexus-group-schedule-routes');
 mountGroupSchedule(app, { admin, requireCronSecret });
+const mountAutoDelete = require('./nexus-autodelete-routes');
+mountAutoDelete(app, { admin, requireCronSecret });
 mountGroupSchedule(app, { admin, requireCronSecret });      // layi 616 (na yanzu)
 const mountFamily = require('./nexus-family-routes');       // sabo
 mountFamily(app, { admin, requireAuth });                   // sabo
